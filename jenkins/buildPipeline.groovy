@@ -1,0 +1,350 @@
+// Posts a per-combination commit status. account/repo/credentialsId/sha are intentionally
+// omitted so the step infers them from the job's GitHub branch source (the same credentials
+// used for the SCM checkout). A notification problem must never fail the build.
+def notifyGithub(String context, String status, String description) {
+    try {
+        githubNotify(
+            context: context,
+            status: status,
+            description: description
+        )
+    } catch (Throwable e) {
+        echo "WARNING: could not post GitHub status '${context}' (${status}): ${e.message}"
+    }
+}
+
+// Runs the body with the Liberty Tools Artifactory mirror configured for Maven and Gradle.
+// Credentials are exposed as env vars read by the mirror's settings.xml / init script.
+// The Maven settings file path is exposed as LT_ARTIFACTORY_SETTINGS_FILE (for -s) and the
+// Gradle init script path as LT_ARTIFACTORY_INIT_FILE (for --init-script).
+def withArtifactory(Closure body) {
+    withCredentials([
+        string(credentialsId: 'wasdev.artifactory.username', variable: 'LT_ARTIFACTORY_USERNAME'),
+        string(credentialsId: 'wasdev.artifactory.password', variable: 'LT_ARTIFACTORY_PASSWORD')
+    ]) {
+        configFileProvider([
+            configFile(fileId: 'liberty.tools.artifactory.settings.xml', variable: 'LT_ARTIFACTORY_SETTINGS_FILE'),
+            configFile(fileId: 'liberty.tools.artifactory.init.gradle', variable: 'LT_ARTIFACTORY_INIT_FILE')
+        ]) {
+            body()
+        }
+    }
+}
+
+// Maven argument that routes a build through the mirror.
+def mavenArtifactoryArgs() {
+    return isUnix()
+        ? '-s "$LT_ARTIFACTORY_SETTINGS_FILE"'
+        : '-s "%LT_ARTIFACTORY_SETTINGS_FILE%"'
+}
+
+// Gradle argument that routes a build through the mirror.
+def gradleArtifactoryArgs() {
+    return isUnix()
+        ? '--init-script "$LT_ARTIFACTORY_INIT_FILE"'
+        : '--init-script "%LT_ARTIFACTORY_INIT_FILE%"'
+}
+
+// Runs Maven (from the managed Maven tool on PATH) with a shell suited to the agent OS.
+def mvn(String args) {
+    if (isUnix()) {
+        sh "mvn ${args}"
+    } else {
+        bat "mvn ${args}"
+    }
+}
+
+// Runs the Gradle wrapper with a shell suited to the agent OS.
+def gradlew(String args) {
+    if (isUnix()) {
+        sh "./gradlew ${args}"
+    } else {
+        bat ".\\gradlew.bat ${args}"
+    }
+}
+
+// Tests excluded from the Jenkins runs. These mirror .github/workflows/gradle.yml.
+def testExcludes(String platform, String javaVersion) {
+    if (platform == 'windows') {
+        // LibertyTest is excluded because test0_run hangs
+        return '**/Polling*,**/LibertyTest*,**/LibertyToolchainTest*,**/GenerateFeaturesTest*,**/TestSpringBootApplication*,**/DevContainerTest*,**/DevModeToolchainTest*,**/DevEarlyQuitTest*,**/Devc*'
+    }
+    // TestCompileJSP* is excluded because the released ci.ant (1.9.19) stops waiting for the JSP compile too early
+    // on the slow Jenkins pods ("JSP compile failed"). It passes on GitHub Actions and locally.
+    def excludes = '**/DevContainerTest*,**/DevEarlyQuitTest*,**/Devc*,**/TestCompileJSP*'
+    // On the Java 17 Linux pods (Semeru 17.0.6) the dev mode builds that PollingDevTest triggers take 1-2 minutes
+    // instead of about a second, which is longer than the waits in the test. DevTest covers the same scenarios.
+    if (javaVersion == '17') {
+        excludes += ',**/Polling*'
+    }
+    return excludes
+}
+
+// Idle timeout for the Gradle daemons started by the tests. The default is 3 hours, so every daemon
+// with different settings (TestKit, nested gradlew runs) stays resident until the build ends.
+def daemonIdleTimeoutMs() {
+    return '120000'
+}
+
+// Heap sizes for the Linux Jenkins pods, which are limited to 4Gi in total. That memory is shared by
+// the Gradle daemon, the test JVM, the TestKit daemons and the Liberty servers started by the tests,
+// so the defaults (3G test JVM + 3G TestKit daemon) get the pod OOMKilled. Windows agents are not
+// pods and keep the defaults.
+def testHeapArgs(String platform) {
+    return platform == 'windows'
+        ? ''
+        : '-Ptest.minHeap=256m -Ptest.maxHeap=1536m ' +
+          '"-Ptest.testkitJvmArgs=-Xms128m -Xmx1g -XX:MaxMetaspaceSize=512m" ' +
+          "-Ptest.testkitDaemonIdleTimeout=${daemonIdleTimeoutMs()} "
+}
+
+def run(Map config) {
+
+    def cfg = readYaml(
+        file: 'jenkins/ci-config.yaml'
+    )
+
+    def statusContext = "ci.gradle/${config.platform}-java${config.javaVersion}-${config.runtime}"
+    def finalStatus = 'SUCCESS'
+
+    notifyGithub(statusContext, 'PENDING', 'Build started')
+
+    timeout(
+        time: config.platform == 'windows' ? 270 : 240,
+        unit: 'MINUTES'
+    ) {
+        try {
+
+            stage('Initialize') {
+
+                env.PLATFORM = config.platform
+                env.JAVA_VERSION = config.javaVersion
+                env.RUNTIME = config.runtime
+
+                env.RUNTIME_VERSION =
+                    cfg.runtimeVersion
+
+                env.CELL_NAME =
+                    "${config.platform.toUpperCase()} | Java ${config.javaVersion} | ${config.runtime}"
+
+                echo "Running ${env.CELL_NAME}"
+            }
+
+            stage('Checkout Project') {
+
+                checkout scm
+            }
+
+            stage('Checkout ci.common') {
+
+                dir('ci.common') {
+
+                    git(
+                        url: cfg.ciCommon.url,
+                        branch: cfg.ciCommon.branch
+                    )
+                }
+            }
+
+            stage('Checkout ci.ant') {
+
+                dir('ci.ant') {
+
+                    git(
+                        url: cfg.ciAnt.url,
+                        branch: cfg.ciAnt.branch
+                    )
+                }
+            }
+
+            stage('Configure Toolchains') {
+
+                def prefix =
+                    config.platform == 'windows'
+                        ? 'windows-jdk'
+                        : 'jdk'
+
+                // The Gradle toolchain in build.gradle follows the JVM running Gradle
+                // (17 by default, 25 when running on Java 25), so JAVA_HOME selects the cell's JDK.
+                // The integration tests additionally request Java 8, 11 and 17 toolchains.
+                def jdks = [:]
+
+                for (v in ['8', '11', '17', '25']) {
+                    jdks[v] = tool(type: 'jdk', name: "${prefix}${v}")
+                }
+
+                env.JAVA_HOME = jdks[config.javaVersion]
+
+                env.JAVA_BIN =
+                    isUnix()
+                        ? "${env.JAVA_HOME}/bin"
+                        : "${env.JAVA_HOME}\\bin"
+
+                // Register the JDKs with Gradle so toolchain lookups resolve locally instead of
+                // downloading a JDK. Forward slashes avoid escaping issues in a .properties file.
+                // Gradle TestKit builds (the integration tests) use ~/.gradle/testkit as their
+                // Gradle user home, so the file is written there as well.
+                def paths = jdks.values().collect { it.toString().replace('\\', '/') }.join(',')
+
+                writeFile(
+                    file: 'jenkins-gradle.properties',
+                    text: "org.gradle.java.installations.paths=${paths}\n" +
+                          "org.gradle.daemon.idletimeout=${daemonIdleTimeoutMs()}\n"
+                )
+
+                if (isUnix()) {
+
+                    sh '''
+                        mkdir -p $HOME/.gradle/testkit
+                        cp jenkins-gradle.properties $HOME/.gradle/gradle.properties
+                        cp jenkins-gradle.properties $HOME/.gradle/testkit/gradle.properties
+                    '''
+
+                } else {
+
+                    bat '''
+                        if not exist "%USERPROFILE%\\.gradle\\testkit" (
+                            mkdir "%USERPROFILE%\\.gradle\\testkit"
+                        )
+
+                        copy /Y jenkins-gradle.properties "%USERPROFILE%\\.gradle\\gradle.properties"
+                        copy /Y jenkins-gradle.properties "%USERPROFILE%\\.gradle\\testkit\\gradle.properties"
+                    '''
+                }
+            }
+
+            stage('Verify Java') {
+
+                withEnv([
+                    "JAVA_HOME=${env.JAVA_HOME}",
+                    "PATH+JDK=${env.JAVA_BIN}"
+                ]) {
+
+                    if (isUnix()) {
+                        sh 'java -version'
+                    } else {
+                        bat 'java -version'
+                    }
+                }
+            }
+
+            def mavenHome
+
+            stage('Configure Maven') {
+
+                // Maven is only used to install ci.ant and ci.common, which ci.gradle depends on.
+                mavenHome = tool(type: 'maven', name: 'Maven 3.9.6')
+            }
+
+            withArtifactory {
+
+                for (project in ['ci.ant', 'ci.common']) {
+
+                    stage("Install ${project}") {
+
+                        withEnv([
+                            "JAVA_HOME=${env.JAVA_HOME}",
+                            "PATH+JDK=${env.JAVA_BIN}",
+                            "PATH+MAVEN=${mavenHome}/bin"
+                        ]) {
+
+                            mvn(
+                                "-V clean install -f ${project} ${mavenArtifactoryArgs()} " +
+                                '--batch-mode --no-transfer-progress --errors ' +
+                                '-DtrimStackTrace=false -DskipTests'
+                            )
+                        }
+                    }
+                }
+
+                stage('Gradle Build and Tests') {
+
+                    withEnv([
+                        "JAVA_HOME=${env.JAVA_HOME}",
+                        "PATH+JDK=${env.JAVA_BIN}"
+                    ]) {
+
+                        def cmd =
+                            "${gradleArtifactoryArgs()} " +
+                            'clean install check ' +
+                            "\"-Ptest.exclude=${testExcludes(config.platform, config.javaVersion)}\" " +
+                            testHeapArgs(config.platform) +
+                            "-Druntime=${config.runtime} " +
+                            "-DruntimeVersion=${env.RUNTIME_VERSION} " +
+                            '--stacktrace --info ' +
+                            (config.platform == 'windows' ? '--no-daemon' : '--warning-mode=summary')
+
+                        gradlew(cmd)
+                    }
+                }
+            }
+        } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException e) {
+            finalStatus = 'ERROR'
+            throw e
+        } catch (Throwable e) {
+            finalStatus = 'FAILURE'
+            throw e
+        } finally {
+
+            // Reporting/archiving problems must never skip the final commit status below,
+            // otherwise the per-combination context stays PENDING on the PR.
+            try {
+                junit(
+                    allowEmptyResults: true,
+                    checksName: env.CELL_NAME,
+                    testResults: '**/build/test-results/**/TEST-*.xml'
+                )
+            } catch (Throwable e) {
+                echo "WARNING: could not record test results: ${e.message}"
+            }
+            echo "Build result after junit: ${currentBuild.currentResult}"
+
+            // Only archive reports when the build did not succeed: they are only needed to
+            // debug a failure. The Liberty/dev mode logs written by the integration tests are
+            // included because the Gradle output only points at them (e.g. "JSP compile failed.
+            // For more details, see .../console.log").
+            if (finalStatus != 'SUCCESS') {
+                // Print the end of the JSP compile server logs into the console so the cause of a
+                // "JSP compile failed" error is visible without opening the archived artifacts.
+                if (isUnix()) {
+                    try {
+                        sh '''
+                            for f in build/testBuilds/*/build/compileJsp/servers/*/logs/console.log; do
+                                [ -f "$f" ] || continue
+                                echo "===== tail of $f ====="
+                                tail -n 80 "$f"
+                            done
+                        '''
+                    } catch (Throwable e) {
+                        echo "WARNING: could not print JSP compile logs: ${e.message}"
+                    }
+                }
+                try {
+                    archiveArtifacts(
+                        allowEmptyArchive: true,
+                        followSymlinks: false,
+                        artifacts: 'build/reports/tests/**,' +
+                                   'build/testBuilds/*/build/compileJsp/servers/*/logs/*,' +
+                                   'build/testBuilds/*/output.log,build/testBuilds/*/stderr.log'
+                    )
+                } catch (Throwable e) {
+                    echo "WARNING: could not archive artifacts: ${e.message}"
+                }
+            }
+
+            // UNSTABLE is not a failure of the build itself (Gradle passed), so it must not
+            // turn the GitHub status red; only FAILURE/ABORTED/NOT_BUILT do.
+            if (finalStatus == 'SUCCESS' && !(currentBuild.currentResult in ['SUCCESS', 'UNSTABLE'])) {
+                finalStatus = 'FAILURE'
+            }
+
+            notifyGithub(
+                statusContext,
+                finalStatus,
+                finalStatus == 'SUCCESS' ? 'Build succeeded' : "Build ${finalStatus.toLowerCase()}"
+            )
+        }
+    }
+}
+
+return this

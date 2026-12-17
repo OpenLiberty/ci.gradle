@@ -100,9 +100,9 @@ class BaseDevTest extends AbstractIntegrationTest {
         writer = new BufferedWriter(new OutputStreamWriter(stdin));
 
         // check that the server has started
-        assertTrue(verifyLogMessage(120000, "CWWKF0011I", errFile));
+        assertTrue(verifyLogMessage(300000, "CWWKF0011I", errFile));
         if (isDevMode) {
-            assertTrue(verifyLogMessage(60000, "Liberty is running in dev mode."));
+            assertTrue(verifyLogMessage(180000, "Liberty is running in dev mode."));
         }
 
         // verify that the target directory was created

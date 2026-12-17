@@ -45,7 +45,7 @@ liberty {
         deploy {
             apps = [ear]
         }
-        verifyAppStartTimeout = 30
+        verifyAppStartTimeout = 120
         looseApplication = true
     }
 }
