@@ -13,7 +13,7 @@ class InstallFeature_single extends AbstractIntegrationTest{
     static File resourceDir = new File("build/resources/test/liberty-test")
     static File buildDir = new File(integTestDir, "/InstallFeature_single")
     static File buildFilename = new File(resourceDir, "install_feature_single.gradle")
-	static File mavenLocalRepo = new File(System.getProperty("user.home")+ "/.m2/repository")
+	static File mavenLocalRepo = new File(System.getProperty("maven.repo.local") ?: (System.getProperty("user.home") + "/.m2/repository"))
 	static File resourceSimpleEsa = new File(new File("build/resources/test/prepare-feature-test"), "SimpleActivatorESA-1.0.esa")
 	static File simpleEsa = new File(mavenLocalRepo, "test/user/test/osgi/SimpleActivatorESA/1.0/SimpleActivatorESA-1.0.esa")
 

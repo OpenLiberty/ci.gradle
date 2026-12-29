@@ -18,7 +18,7 @@ class VerifyFeatureTest extends AbstractIntegrationTest{
 	static File resourceSimpleBom = new File(resourceDir, "SimpleActivator-bom-1.0.pom")
 	static File resourceSimpleEsa = new File(resourceDir, "SimpleActivatorESA-1.0.esa")
 	static File resourceSimpleAsc = new File(resourceDir, "SimpleActivatorESA-1.0.esa.asc")
-	static File mavenLocalRepo = new File(System.getProperty("user.home")+ "/.m2/repository")
+	static File mavenLocalRepo = new File(System.getProperty("maven.repo.local") ?: (System.getProperty("user.home") + "/.m2/repository"))
 	static File userTestRepo = new File(mavenLocalRepo, "test/user/test/osgi")
 	static File simpleBom = new File(userTestRepo, "SimpleActivator-bom/1.0/SimpleActivator-bom-1.0.pom")
 	static File simpleEsa = new File(userTestRepo, "SimpleActivatorESA/1.0/SimpleActivatorESA-1.0.esa")

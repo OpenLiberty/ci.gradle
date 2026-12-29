@@ -16,7 +16,7 @@ class InstallUsrFeature_toExt extends AbstractIntegrationTest{
 	static File resourceHelloEsa = new File(resourceDir, "hello-esa-plugin-1.0.esa")
 	static File resourceExtProp = new File(resourceDir, "testExt.properties")
 	static File buildFilename = new File(resourceDir, "build_wlp.gradle")
-	static File mavenLocalRepo = new File(System.getProperty("user.home")+ "/.m2/repository")
+	static File mavenLocalRepo = new File(System.getProperty("maven.repo.local") ?: (System.getProperty("user.home") + "/.m2/repository"))
 	static File userTestRepo = new File(mavenLocalRepo, "test/user/test/osgi")
 	static File helloBom = new File(userTestRepo, "hello-bom/1.0/hello-bom-1.0.pom")
 	static File helloEsa = new File(userTestRepo, "hello-esa-plugin/1.0/hello-esa-plugin-1.0.esa")

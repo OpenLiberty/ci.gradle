@@ -98,6 +98,30 @@ def testHeapArgs(String platform) {
           "-Ptest.testkitDaemonIdleTimeout=${daemonIdleTimeoutMs()} "
 }
 
+// The Windows agents are shared by all four Windows cells and by other jobs, and so is their ~/.m2. A cached
+// feature .esa without its .esa.asc there makes the signature check (CWWKF1512E) fail, because mavenLocal() is
+// listed first in the test projects and Gradle then does not look for the .asc in Maven Central. Each Windows
+// build therefore gets a Maven local repository of its own inside its workspace (removed with the workspace).
+// Forward slashes avoid escaping issues in the TestKit gradle.properties. Linux pods start empty, so they keep ~/.m2.
+def mavenLocalRepoDir(String platform) {
+    return platform == 'windows' ? "${env.WORKSPACE}/.m2".replace('\\', '/') : null
+}
+
+// Maven / Gradle argument that selects the per-build Maven local repository (empty when not used).
+def mavenLocalRepoArgs(String platform) {
+    def dir = mavenLocalRepoDir(platform)
+    return dir ? "\"-Dmaven.repo.local=${dir}\" " : ''
+}
+
+// Heap and Maven local repository for the Gradle daemons started by the tests (TestKit builds). Windows keeps the
+// default heap of build.gradle, which has to be repeated here because -Ptest.testkitJvmArgs replaces it.
+def windowsTestkitArgs(String platform) {
+    def dir = mavenLocalRepoDir(platform)
+    return dir
+        ? "\"-Ptest.testkitJvmArgs=-Xms1G -Xmx3G -XX:MaxMetaspaceSize=512m -Dmaven.repo.local=${dir}\" "
+        : ''
+}
+
 def run(Map config) {
 
     def cfg = readYaml(
@@ -250,6 +274,7 @@ def run(Map config) {
 
                             mvn(
                                 "-V clean install -f ${project} ${mavenArtifactoryArgs()} " +
+                                mavenLocalRepoArgs(config.platform) +
                                 '--batch-mode --no-transfer-progress --errors ' +
                                 '-DtrimStackTrace=false -DskipTests'
                             )
@@ -269,6 +294,8 @@ def run(Map config) {
                             'clean install check ' +
                             "\"-Ptest.exclude=${testExcludes(config.platform, config.javaVersion)}\" " +
                             testHeapArgs(config.platform) +
+                            mavenLocalRepoArgs(config.platform) +
+                            windowsTestkitArgs(config.platform) +
                             "-Druntime=${config.runtime} " +
                             "-DruntimeVersion=${env.RUNTIME_VERSION} " +
                             '--stacktrace --info ' +
@@ -343,6 +370,17 @@ def run(Map config) {
                 finalStatus,
                 finalStatus == 'SUCCESS' ? 'Build succeeded' : "Build ${finalStatus.toLowerCase()}"
             )
+
+            // The Windows agents are not cleaned between builds, and one Windows build leaves about 15 GB of
+            // test output and the per-build .m2 behind. Results and logs are already recorded above.
+            // Cleanup problems (for example a file still locked by a test server) must not fail the build.
+            if (config.platform == 'windows') {
+                try {
+                    deleteDir()
+                } catch (Throwable e) {
+                    echo "WARNING: could not clean the workspace: ${e.message}"
+                }
+            }
         }
     }
 }
