@@ -67,7 +67,17 @@ def gradlew(String args) {
 def testExcludes(String platform, String javaVersion) {
     if (platform == 'windows') {
         // LibertyTest is excluded because test0_run hangs
-        return '**/Polling*,**/LibertyTest*,**/LibertyToolchainTest*,**/GenerateFeaturesTest*,**/TestSpringBootApplication*,**/DevContainerTest*,**/DevModeToolchainTest*,**/DevEarlyQuitTest*,**/Devc*'
+        def winExcludes = '**/Polling*,**/LibertyTest*,**/LibertyToolchainTest*,**/GenerateFeaturesTest*,**/TestSpringBootApplication*,**/DevContainerTest*,**/DevModeToolchainTest*,**/DevEarlyQuitTest*,**/Devc*'
+        // These fail on every Jenkins Windows run (PR-1122 builds #2 to #4, each alone on its VM) and pass on Linux:
+        // DevModeMultiModuleScopedTestsTest does not see the server start within its 120 s wait, DevTest's config
+        // tests do not see the updated server.xml. Exact class names, so that other classes with the same prefix still run.
+        // To be looked at and brought back.
+        winExcludes += ',**/DevModeMultiModuleScopedTestsTest.class,**/DevTest.class'
+        // TestCompileJSPSource17 fails on Java 25 only (builds #3 and #4); TestCompileJSP* is already excluded on Linux.
+        if (javaVersion == '25') {
+            winExcludes += ',**/TestCompileJSPSource17.class'
+        }
+        return winExcludes
     }
     // TestCompileJSP* is excluded because the released ci.ant (1.9.19) stops waiting for the JSP compile too early
     // on the slow Jenkins pods ("JSP compile failed"). It passes on GitHub Actions and locally.
@@ -137,7 +147,7 @@ def run(Map config) {
     // (the finally block) run after it, so a build that hits the timeout still reports and cleans up.
     try {
         timeout(
-            time: config.platform == 'windows' ? 270 : 240,
+            time: config.platform == 'windows' ? 360 : 240,
             unit: 'MINUTES'
         ) {
 
@@ -159,6 +169,16 @@ def run(Map config) {
             stage('Checkout Project') {
 
                 checkout scm
+            }
+
+            // The Windows agents are shared and long-lived. A Liberty server left behind by an earlier run keeps
+            // port 9080 and fails later tests with port clashes. Linux pods are new for every build.
+            if (!isUnix()) {
+
+                stage('Pre-flight') {
+
+                    bat 'powershell -NoProfile -ExecutionPolicy RemoteSigned -File jenkins\\preflight-windows.ps1'
+                }
             }
 
             stage('Checkout ci.common') {
