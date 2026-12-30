@@ -133,11 +133,13 @@ def run(Map config) {
 
     notifyGithub(statusContext, 'PENDING', 'Build started')
 
-    timeout(
-        time: config.platform == 'windows' ? 270 : 240,
-        unit: 'MINUTES'
-    ) {
-        try {
+    // Only the build itself runs inside the timeout. Recording results, archiving logs and cleaning the workspace
+    // (the finally block) run after it, so a build that hits the timeout still reports and cleans up.
+    try {
+        timeout(
+            time: config.platform == 'windows' ? 270 : 240,
+            unit: 'MINUTES'
+        ) {
 
             stage('Initialize') {
 
@@ -305,81 +307,88 @@ def run(Map config) {
                     }
                 }
             }
-        } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException e) {
-            finalStatus = 'ERROR'
-            throw e
+        }
+    } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException e) {
+        finalStatus = 'ERROR'
+        throw e
+    } catch (Throwable e) {
+        finalStatus = 'FAILURE'
+        throw e
+    } finally {
+
+        // Reporting/archiving problems must never skip the final commit status below,
+        // otherwise the per-combination context stays PENDING on the PR.
+        try {
+            junit(
+                allowEmptyResults: true,
+                checksName: env.CELL_NAME,
+                testResults: '**/build/test-results/**/TEST-*.xml'
+            )
         } catch (Throwable e) {
-            finalStatus = 'FAILURE'
-            throw e
-        } finally {
+            echo "WARNING: could not record test results: ${e.message}"
+        }
+        echo "Build result after junit: ${currentBuild.currentResult}"
 
-            // Reporting/archiving problems must never skip the final commit status below,
-            // otherwise the per-combination context stays PENDING on the PR.
-            try {
-                junit(
-                    allowEmptyResults: true,
-                    checksName: env.CELL_NAME,
-                    testResults: '**/build/test-results/**/TEST-*.xml'
-                )
-            } catch (Throwable e) {
-                echo "WARNING: could not record test results: ${e.message}"
-            }
-            echo "Build result after junit: ${currentBuild.currentResult}"
-
-            // Only archive reports when the build did not succeed: they are only needed to
-            // debug a failure. The Liberty/dev mode logs written by the integration tests are
-            // included because the Gradle output only points at them (e.g. "JSP compile failed.
-            // For more details, see .../console.log").
-            if (finalStatus != 'SUCCESS') {
-                // Print the end of the JSP compile server logs into the console so the cause of a
-                // "JSP compile failed" error is visible without opening the archived artifacts.
-                if (isUnix()) {
-                    try {
-                        sh '''
-                            for f in build/testBuilds/*/build/compileJsp/servers/*/logs/console.log; do
-                                [ -f "$f" ] || continue
-                                echo "===== tail of $f ====="
-                                tail -n 80 "$f"
-                            done
-                        '''
-                    } catch (Throwable e) {
-                        echo "WARNING: could not print JSP compile logs: ${e.message}"
-                    }
-                }
+        // Only archive reports when the build did not succeed: they are only needed to
+        // debug a failure. The Liberty/dev mode logs written by the integration tests are
+        // included because the Gradle output only points at them (e.g. "JSP compile failed.
+        // For more details, see .../console.log").
+        if (finalStatus != 'SUCCESS') {
+            // Print the end of the JSP compile server logs into the console so the cause of a
+            // "JSP compile failed" error is visible without opening the archived artifacts.
+            if (isUnix()) {
                 try {
+                    sh '''
+                        for f in build/testBuilds/*/build/compileJsp/servers/*/logs/console.log; do
+                            [ -f "$f" ] || continue
+                            echo "===== tail of $f ====="
+                            tail -n 80 "$f"
+                        done
+                    '''
+                } catch (Throwable e) {
+                    echo "WARNING: could not print JSP compile logs: ${e.message}"
+                }
+            }
+            try {
+                // ci.ant/target/it/**/build.log holds the reason when the integration build run by
+                // "Install ci.ant" fails (it is otherwise gone once the workspace is cleaned).
+                timeout(time: 15, unit: 'MINUTES') {
                     archiveArtifacts(
                         allowEmptyArchive: true,
                         followSymlinks: false,
                         artifacts: 'build/reports/tests/**,' +
                                    'build/testBuilds/*/build/compileJsp/servers/*/logs/*,' +
-                                   'build/testBuilds/*/output.log,build/testBuilds/*/stderr.log'
+                                   'build/testBuilds/*/output.log,build/testBuilds/*/stderr.log,' +
+                                   'ci.ant/target/it/**/build.log'
                     )
-                } catch (Throwable e) {
-                    echo "WARNING: could not archive artifacts: ${e.message}"
                 }
+            } catch (Throwable e) {
+                echo "WARNING: could not archive artifacts: ${e.message}"
             }
+        }
 
-            // UNSTABLE is not a failure of the build itself (Gradle passed), so it must not
-            // turn the GitHub status red; only FAILURE/ABORTED/NOT_BUILT do.
-            if (finalStatus == 'SUCCESS' && !(currentBuild.currentResult in ['SUCCESS', 'UNSTABLE'])) {
-                finalStatus = 'FAILURE'
-            }
+        // UNSTABLE is not a failure of the build itself (Gradle passed), so it must not
+        // turn the GitHub status red; only FAILURE/ABORTED/NOT_BUILT do.
+        if (finalStatus == 'SUCCESS' && !(currentBuild.currentResult in ['SUCCESS', 'UNSTABLE'])) {
+            finalStatus = 'FAILURE'
+        }
 
-            notifyGithub(
-                statusContext,
-                finalStatus,
-                finalStatus == 'SUCCESS' ? 'Build succeeded' : "Build ${finalStatus.toLowerCase()}"
-            )
+        notifyGithub(
+            statusContext,
+            finalStatus,
+            finalStatus == 'SUCCESS' ? 'Build succeeded' : "Build ${finalStatus.toLowerCase()}"
+        )
 
-            // The Windows agents are not cleaned between builds, and one Windows build leaves about 15 GB of
-            // test output and the per-build .m2 behind. Results and logs are already recorded above.
-            // Cleanup problems (for example a file still locked by a test server) must not fail the build.
-            if (config.platform == 'windows') {
-                try {
+        // The Windows agents are not cleaned between builds, and one Windows build leaves about 15 GB of
+        // test output and the per-build .m2 behind. Results and logs are already recorded above.
+        // Cleanup problems (for example a file still locked by a test server) must not fail the build.
+        if (config.platform == 'windows') {
+            try {
+                timeout(time: 30, unit: 'MINUTES') {
                     deleteDir()
-                } catch (Throwable e) {
-                    echo "WARNING: could not clean the workspace: ${e.message}"
                 }
+            } catch (Throwable e) {
+                echo "WARNING: could not clean the workspace: ${e.message}"
             }
         }
     }
