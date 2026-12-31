@@ -141,6 +141,15 @@ def run(Map config) {
     def statusContext = "ci.gradle/${config.platform}-java${config.javaVersion}-${config.runtime}"
     def finalStatus = 'SUCCESS'
 
+    // DEBUG BRANCH ONLY, never merge: run only two Windows cells, and only the classes that fail on server start.
+    def debugCell = config.platform == 'windows' &&
+        ((config.javaVersion == '17' && config.runtime == 'wlp') || (config.javaVersion == '25' && config.runtime == 'ol'))
+    if (!debugCell) {
+        echo 'DEBUG BRANCH: this cell is skipped'
+        notifyGithub(statusContext, 'SUCCESS', 'Skipped on the debug branch')
+        return
+    }
+
     notifyGithub(statusContext, 'PENDING', 'Build started')
 
     // Only the build itself runs inside the timeout. Recording results, archiving logs and cleaning the workspace
@@ -315,6 +324,10 @@ def run(Map config) {
                             "${gradleArtifactoryArgs()} " +
                             'clean install check ' +
                             "\"-Ptest.exclude=${testExcludes(config.platform, config.javaVersion)}\" " +
+                            // DEBUG BRANCH ONLY: the classes that failed on server start in build #5.
+                            '"-Ptest.include=**/TestLooseEarApplication.class,**/TestLooseEarApplicationEarlibs.class,' +
+                            '**/TestMultiModuleLooseEarAppDevMode.class,**/TestEtcOutputDir.class,**/TestGetAppNames.class,' +
+                            '**/LibertyPackage_archiveZip_Test.class" ' +
                             testHeapArgs(config.platform) +
                             mavenLocalRepoArgs(config.platform) +
                             windowsTestkitArgs(config.platform) +
@@ -378,6 +391,8 @@ def run(Map config) {
                         followSymlinks: false,
                         artifacts: 'build/reports/tests/**,' +
                                    'build/testBuilds/*/build/compileJsp/servers/*/logs/*,' +
+                                   // DEBUG BRANCH ONLY: server logs of every test project that ran.
+                                   'build/testBuilds/**/servers/*/logs/*,' +
                                    'build/testBuilds/*/output.log,build/testBuilds/*/stderr.log,' +
                                    'ci.ant/target/it/**/build.log'
                     )
