@@ -132,14 +132,77 @@ def windowsTestkitArgs(String platform) {
         : ''
 }
 
+// True when a test class (simple name) is excluded by the comma separated Gradle patterns of testExcludes().
+// Only the last path segment of a pattern matters, and it is matched against '<Name>.class'.
+def isExcludedTest(String testClass, String excludes) {
+    for (pattern in excludes.split(',')) {
+        def lastSegment = pattern.trim().tokenize('/').last()
+        def regex = lastSegment.replace('.', '\\.').replace('*', '.*')
+        if ((testClass + '.class').matches(regex)) {
+            return true
+        }
+    }
+    return false
+}
+
+// The Windows cells run their tests in groups, each group on its own agent (see jenkins/windows-test-groups.json).
+// Returns the test classes of the given group (1-based). The build fails if a test class that is not excluded on
+// Windows is in no group (or in two), so that a new test class is never silently skipped.
+def windowsGroupClasses(Map config) {
+
+    def groups = []
+    for (g in readJSON(file: 'jenkins/windows-test-groups.json').groups) {
+        groups << g.classes.collect { it.toString() }
+    }
+
+    if (groups.size() != config.groups) {
+        error("jenkins/windows-test-groups.json has ${groups.size()} groups, but the Jenkinsfile runs ${config.groups}")
+    }
+
+    def testClasses = []
+    for (f in findFiles(glob: 'src/test/groovy/**/*.groovy')) {
+        if (readFile(f.path).contains('@Test')) {
+            testClasses << f.name.substring(0, f.name.length() - '.groovy'.length())
+        }
+    }
+
+    def excludes = testExcludes(config.platform, config.javaVersion)
+    def inGroups = groups.flatten()
+
+    def missing = testClasses.findAll { !isExcludedTest(it, excludes) && !inGroups.contains(it) }
+    def duplicated = inGroups.findAll { c -> inGroups.count(c) > 1 }.unique()
+    def stale = inGroups.findAll { !testClasses.contains(it) }
+
+    if (stale) {
+        echo "WARNING: windows-test-groups.json lists classes that are not test classes any more: ${stale}"
+    }
+    if (missing || duplicated) {
+        error("windows-test-groups.json is out of date. In no group: ${missing}. In more than one group: ${duplicated}")
+    }
+
+    def classes = groups[config.group - 1]
+    echo "Windows test group ${config.group}/${config.groups}: ${classes.size()} classes"
+    return classes
+}
+
 def run(Map config) {
 
     def cfg = readYaml(
         file: 'jenkins/ci-config.yaml'
     )
 
-    def statusContext = "ci.gradle/${config.platform}-java${config.javaVersion}-${config.runtime}"
+    // A Windows cell runs as several groups in parallel (config.group, 1-based, of config.groups). Each group has
+    // its own GitHub status, and values that differ per group are kept in local variables, not in env, because env
+    // is shared by the parallel branches of the build.
+    def grouped = config.group != null
+    def statusContext = "ci.gradle/${config.platform}-java${config.javaVersion}-${config.runtime}" +
+        (grouped ? "-g${config.group}" : '')
     def finalStatus = 'SUCCESS'
+    def cellName = "${config.platform.toUpperCase()} | Java ${config.javaVersion} | ${config.runtime}" +
+        (grouped ? " | group ${config.group}/${config.groups}" : '')
+    def javaHome
+    def javaBin
+    def groupClasses = []
 
     notifyGithub(statusContext, 'PENDING', 'Build started')
 
@@ -153,22 +216,20 @@ def run(Map config) {
 
             stage('Initialize') {
 
-                env.PLATFORM = config.platform
-                env.JAVA_VERSION = config.javaVersion
-                env.RUNTIME = config.runtime
-
-                env.RUNTIME_VERSION =
-                    cfg.runtimeVersion
-
-                env.CELL_NAME =
-                    "${config.platform.toUpperCase()} | Java ${config.javaVersion} | ${config.runtime}"
-
-                echo "Running ${env.CELL_NAME}"
+                echo "Running ${cellName}"
             }
 
             stage('Checkout Project') {
 
                 checkout scm
+            }
+
+            if (grouped) {
+
+                stage('Select Tests') {
+
+                    groupClasses = windowsGroupClasses(config)
+                }
             }
 
             // The Windows agents are shared and long-lived. A Liberty server left behind by an earlier run keeps
@@ -219,12 +280,12 @@ def run(Map config) {
                     jdks[v] = tool(type: 'jdk', name: "${prefix}${v}")
                 }
 
-                env.JAVA_HOME = jdks[config.javaVersion]
+                javaHome = jdks[config.javaVersion]
 
-                env.JAVA_BIN =
+                javaBin =
                     isUnix()
-                        ? "${env.JAVA_HOME}/bin"
-                        : "${env.JAVA_HOME}\\bin"
+                        ? "${javaHome}/bin"
+                        : "${javaHome}\\bin"
 
                 // Register the JDKs with Gradle so toolchain lookups resolve locally instead of
                 // downloading a JDK. Forward slashes avoid escaping issues in a .properties file.
@@ -262,8 +323,8 @@ def run(Map config) {
             stage('Verify Java') {
 
                 withEnv([
-                    "JAVA_HOME=${env.JAVA_HOME}",
-                    "PATH+JDK=${env.JAVA_BIN}"
+                    "JAVA_HOME=${javaHome}",
+                    "PATH+JDK=${javaBin}"
                 ]) {
 
                     if (isUnix()) {
@@ -289,8 +350,8 @@ def run(Map config) {
                     stage("Install ${project}") {
 
                         withEnv([
-                            "JAVA_HOME=${env.JAVA_HOME}",
-                            "PATH+JDK=${env.JAVA_BIN}",
+                            "JAVA_HOME=${javaHome}",
+                            "PATH+JDK=${javaBin}",
                             "PATH+MAVEN=${mavenHome}/bin"
                         ]) {
 
@@ -307,23 +368,65 @@ def run(Map config) {
                 stage('Gradle Build and Tests') {
 
                     withEnv([
-                        "JAVA_HOME=${env.JAVA_HOME}",
-                        "PATH+JDK=${env.JAVA_BIN}"
+                        "JAVA_HOME=${javaHome}",
+                        "PATH+JDK=${javaBin}"
                     ]) {
+
+                        def includeArgs = ''
+                        if (grouped) {
+                            def patterns = groupClasses.collect { name -> '**/' + name + '.class' }
+                            includeArgs = "\"-Ptest.include=${patterns.join(',')}\" "
+                        }
 
                         def cmd =
                             "${gradleArtifactoryArgs()} " +
                             'clean install check ' +
                             "\"-Ptest.exclude=${testExcludes(config.platform, config.javaVersion)}\" " +
+                            includeArgs +
                             testHeapArgs(config.platform) +
                             mavenLocalRepoArgs(config.platform) +
                             windowsTestkitArgs(config.platform) +
                             "-Druntime=${config.runtime} " +
-                            "-DruntimeVersion=${env.RUNTIME_VERSION} " +
+                            "-DruntimeVersion=${cfg.runtimeVersion} " +
                             '--stacktrace --info ' +
                             (config.platform == 'windows' ? '--no-daemon' : '--warning-mode=summary')
 
-                        gradlew(cmd)
+                        if (!grouped) {
+
+                            gradlew(cmd)
+
+                        } else {
+
+                            // While the tests run, a second branch records what is running on the agent (memory,
+                            // Java and Liberty processes, test ports), so a start failure can be explained from the
+                            // archived monitor log. It must never fail or delay the build: the tests branch writes
+                            // the stop file when it ends.
+                            def monitorLog = "monitor-windows-g${config.group}.log"
+                            def stopFile = "monitor-windows-g${config.group}.stop"
+
+                            bat "if exist ${stopFile} del ${stopFile}"
+
+                            parallel(
+                                failFast: false,
+                                tests: {
+                                    try {
+                                        gradlew(cmd)
+                                    } finally {
+                                        writeFile(file: stopFile, text: 'done')
+                                    }
+                                },
+                                monitor: {
+                                    try {
+                                        bat 'powershell -NoProfile -ExecutionPolicy RemoteSigned -File jenkins\\monitor-windows.ps1 ' +
+                                            "-LogFile ${monitorLog} -StopFile ${stopFile}"
+                                    } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException e) {
+                                        throw e
+                                    } catch (Throwable e) {
+                                        echo "WARNING: the monitor failed: ${e.message}"
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -341,7 +444,7 @@ def run(Map config) {
         try {
             junit(
                 allowEmptyResults: true,
-                checksName: env.CELL_NAME,
+                checksName: cellName,
                 testResults: '**/build/test-results/**/TEST-*.xml'
             )
         } catch (Throwable e) {
@@ -373,17 +476,43 @@ def run(Map config) {
                 // ci.ant/target/it/**/build.log holds the reason when the integration build run by
                 // "Install ci.ant" fails (it is otherwise gone once the workspace is cleaned).
                 timeout(time: 15, unit: 'MINUTES') {
-                    archiveArtifacts(
-                        allowEmptyArchive: true,
-                        followSymlinks: false,
-                        artifacts: 'build/reports/tests/**,' +
-                                   'build/testBuilds/*/build/compileJsp/servers/*/logs/*,' +
-                                   'build/testBuilds/*/output.log,build/testBuilds/*/stderr.log,' +
-                                   'ci.ant/target/it/**/build.log'
-                    )
+                    if (grouped) {
+                        // The groups of a cell archive into the same build, so each group writes one zip of its
+                        // own (the same relative paths would overwrite each other). It also holds the logs of
+                        // the Liberty servers started by the tests.
+                        zip(
+                            zipFile: "windows-logs-g${config.group}.zip",
+                            archive: true,
+                            glob: 'build/reports/tests/**,' +
+                                  'build/testBuilds/**/servers/*/logs/*,' +
+                                  'build/testBuilds/*/output.log,build/testBuilds/*/stderr.log,' +
+                                  'ci.ant/target/it/**/build.log'
+                        )
+                    } else {
+                        archiveArtifacts(
+                            allowEmptyArchive: true,
+                            followSymlinks: false,
+                            artifacts: 'build/reports/tests/**,' +
+                                       'build/testBuilds/*/build/compileJsp/servers/*/logs/*,' +
+                                       'build/testBuilds/*/output.log,build/testBuilds/*/stderr.log,' +
+                                       'ci.ant/target/it/**/build.log'
+                        )
+                    }
                 }
             } catch (Throwable e) {
                 echo "WARNING: could not archive artifacts: ${e.message}"
+            }
+        }
+
+        // The monitor log is archived for every group, also when the build succeeded, to compare runs.
+        if (grouped) {
+            try {
+                archiveArtifacts(
+                    allowEmptyArchive: true,
+                    artifacts: "monitor-windows-g${config.group}.log"
+                )
+            } catch (Throwable e) {
+                echo "WARNING: could not archive the monitor log: ${e.message}"
             }
         }
 

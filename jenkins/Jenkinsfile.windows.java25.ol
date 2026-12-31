@@ -14,11 +14,27 @@ pipeline {
 
                 script {
 
-                    runOnAvailableWindowsAgent(
-                        platform: 'windows',
-                        javaVersion: '25',
-                        runtime: 'ol'
-                    )
+                    // The tests of the cell run in 2 groups (jenkins/windows-test-groups.json), each on an agent of
+                    // its own, so that each run takes about half as long as one run of all the tests.
+                    def groups = 2
+                    def branches = [:]
+
+                    for (int g = 1; g <= groups; g++) {
+
+                        def group = g
+
+                        branches["group ${group}"] = {
+                            runOnAvailableWindowsAgent(
+                                platform: 'windows',
+                                javaVersion: '25',
+                                runtime: 'ol',
+                                group: group,
+                                groups: groups
+                            )
+                        }
+                    }
+
+                    parallel branches
                 }
             }
         }
