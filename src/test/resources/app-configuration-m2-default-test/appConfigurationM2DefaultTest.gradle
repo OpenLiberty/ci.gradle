@@ -26,8 +26,8 @@ dependencies {
 liberty {
     server {
         stripVersion = true
-        bootstrapProperties = ['default.http.port': 9080,
-                               'default.https.port': 9443,
+        bootstrapProperties = ['default.http.port': (System.getenv('default_http_port') ?: '9080'),
+                               'default.https.port': (System.getenv('default_https_port') ?: '9443'),
                                'appContext': 'servlet']
     }
 }

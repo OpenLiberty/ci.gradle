@@ -14,27 +14,13 @@ pipeline {
 
                 script {
 
-                    // The tests of the cell run in 2 groups (jenkins/windows-test-groups.json), each on an agent of
-                    // its own, so that each run takes about half as long as one run of all the tests.
-                    def groups = 2
-                    def branches = [:]
-
-                    for (int g = 1; g <= groups; g++) {
-
-                        def group = g
-
-                        branches["group ${group}"] = {
-                            runOnAvailableWindowsAgent(
-                                platform: 'windows',
-                                javaVersion: '25',
-                                runtime: 'ol',
-                                group: group,
-                                groups: groups
-                            )
-                        }
-                    }
-
-                    parallel branches
+                    // The cell takes one agent. buildPipeline.groovy runs the test groups of
+                    // jenkins/windows-test-groups.json side by side on it, each with its own port block.
+                    runOnAvailableWindowsAgent(
+                        platform: 'windows',
+                        javaVersion: '25',
+                        runtime: 'ol'
+                    )
                 }
             }
         }

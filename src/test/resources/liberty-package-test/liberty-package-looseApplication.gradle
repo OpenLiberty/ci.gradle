@@ -31,8 +31,9 @@ ext {
     // Liberty server properties
     wlpServerName = 'LibertyProjectServer'
     serverDirectory = "${project.getLayout().getBuildDirectory().getAsFile().get()}/wlp/usr/servers/${wlpServerName}"
-    testServerHttpPort = 9080
-    testServerHttpsPort = 9443
+    // the port block of a parallel test group (see the test task in the root build.gradle), else the old ports
+    testServerHttpPort = System.getenv('default_http_port') ?: '9080'
+    testServerHttpsPort = System.getenv('default_https_port') ?: '9443'
 
     warContext = 'jpaApp'
 

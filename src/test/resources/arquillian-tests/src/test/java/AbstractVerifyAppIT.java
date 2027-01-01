@@ -41,18 +41,21 @@ public abstract class AbstractVerifyAppIT {
         this.serverName = serverName;
     }
 
+    // port of this run: the port block of a parallel test group, else 9080
+    private static final String HTTP_PORT = System.getenv("default_http_port") != null ? System.getenv("default_http_port") : "9080";
+
     @Test
     public void testVerifyMainApp() throws Exception {
         // This test verifies that the main app should start before the
         // Arquillian test application by looking at the build.log console
         // output.
 
-        String mainAppOutput = "Web application available (default_host): http://localhost:9080/arquillian-tests/";
+        String mainAppOutput = "Web application available (default_host): http://localhost:" + HTTP_PORT + "/arquillian-tests/";
         String testAppOutput = // The test app name is randomly generated, so we
                                // don't know it here. Instead just make sure
                                // that another app is started after the main
                                // app.
-                "Web application available (default_host): http://localhost:9080/";
+                "Web application available (default_host): http://localhost:" + HTTP_PORT + "/";
 
         boolean foundMainApp = false;
 

@@ -83,7 +83,7 @@ class BaseDevTest extends AbstractIntegrationTest {
             gradlew = new File("gradlew")
         }
 
-        StringBuilder command = new StringBuilder(gradlew.getAbsolutePath() + " --warning-mode none libertyDev");
+        StringBuilder command = new StringBuilder(gradlew.getAbsolutePath() + " --warning-mode none libertyDev --libertyDebugPort=" + DEBUG_PORT);
         if (params != null) {
             command.append(" " + params);
         }
@@ -134,7 +134,7 @@ class BaseDevTest extends AbstractIntegrationTest {
             gradlew = new File("gradlew")
         }
 
-        StringBuilder command = new StringBuilder(gradlew.getAbsolutePath() + " --warning-mode none libertyDev");
+        StringBuilder command = new StringBuilder(gradlew.getAbsolutePath() + " --warning-mode none libertyDev --libertyDebugPort=" + DEBUG_PORT);
         if (params != null) {
             command.append(" " + params);
         }

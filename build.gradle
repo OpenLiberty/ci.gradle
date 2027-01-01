@@ -153,6 +153,27 @@ test {
     systemProperties System.getProperties()
     systemProperty 'runit', 'online'
 
+    // Port block of this test run, for test groups that run side by side on one machine
+    // (jenkins/buildPipeline.groovy passes -Dit.http.port, -Dit.https.port and -Dit.debug.port).
+    // The test JVM gets them as environment variables; the nested test builds and the Liberty servers
+    // inherit them and Liberty reads default_http_port as ${default.http.port}. Without the -D values
+    // nothing is set and the tests use 9080, 9443 and 7777.
+    def itHttpPort = System.getProperty('it.http.port')
+    def itHttpsPort = System.getProperty('it.https.port')
+    def itDebugPort = System.getProperty('it.debug.port')
+    if (itHttpPort) {
+        environment 'default_http_port', itHttpPort
+        // second server of a test (for example installDir-full-lifecycle)
+        environment 'default_http_port2', (itHttpPort.toInteger() + 1).toString()
+    }
+    if (itHttpsPort) {
+        environment 'default_https_port', itHttpsPort
+        environment 'default_https_port2', (itHttpsPort.toInteger() + 1).toString()
+    }
+    if (itDebugPort) {
+        environment 'default_debug_port', itDebugPort
+    }
+
     if (org.gradle.util.GradleVersion.current() >= org.gradle.util.GradleVersion.version('9.0')) {
         exclude '**/TestSpringBootApplication20*'
     }

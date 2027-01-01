@@ -1,7 +1,8 @@
 # Pre-flight check for the shared Windows agents, run before the ci.gradle build (see buildPipeline.groovy).
 #
-# The ci.gradle tests start Liberty servers on the default ports (9080, 9443), and the agents are long-lived and shared,
-# so a server left behind by an earlier run makes later tests fail with port clashes (CWWKO0221E) or 404s.
+# The ci.gradle tests start Liberty servers on the ports of their test group (see groupPorts in buildPipeline.groovy), and
+# the agents are long-lived and shared, so a server left behind by an earlier run makes later tests fail with port clashes
+# (CWWKO0221E) or 404s. The pipeline runs this once per agent, before the test groups start, with the ports of all groups.
 #
 # 1. Stops Liberty servers left behind by an earlier ci.gradle run. Only processes whose command line points into a
 #    Liberty install under a build\testBuilds directory (...\build\testBuilds\...\bin\tools\...) are touched, so the

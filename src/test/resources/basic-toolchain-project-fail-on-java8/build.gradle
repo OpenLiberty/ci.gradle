@@ -38,8 +38,8 @@ liberty {
         name = 'LibertyProject'
         // Port configurations from your Maven properties
         bootstrapProperties = [
-                'default.http.port': '9080',
-                'default.https.port': '9443',
+                'default.http.port': (System.getenv('default_http_port') ?: '9080'),
+                'default.https.port': (System.getenv('default_https_port') ?: '9443'),
                 'com.ibm.ws.logging.message.format': 'json'
         ]
     }
