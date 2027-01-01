@@ -19,7 +19,7 @@ class PrepareFeatureTest extends AbstractIntegrationTest{
 	static File resourceSimpleEsa = new File(resourceDir, "SimpleActivatorESA-1.0.esa")
 	static File buildFilename = new File(resourceDir, "build.gradle")
 	static File buildFilename_multiple = new File(resourceDir, "build_multiple.gradle")
-	static File mavenLocalRepo = new File(System.getProperty("user.home")+ "/.m2/repository")
+	static File mavenLocalRepo = new File(System.getProperty("maven.repo.local") ?: (System.getProperty("user.home") + "/.m2/repository"))
 	static File userTestRepo = new File(mavenLocalRepo, "test/user/test/osgi")
 	static File helloBom = new File(userTestRepo, "hello-bom/1.0/hello-bom-1.0.pom")
 	static File simpleBom = new File(userTestRepo, "SimpleActivator-bom/1.0/SimpleActivator-bom-1.0.pom")

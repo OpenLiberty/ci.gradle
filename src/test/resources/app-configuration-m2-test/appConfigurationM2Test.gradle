@@ -25,8 +25,8 @@ dependencies {
 
 liberty {
     server {
-        bootstrapProperties = ['default.http.port': 9080,
-                               'default.https.port': 9443,
+        bootstrapProperties = ['default.http.port': (System.getenv('default_http_port') ?: '9080'),
+                               'default.https.port': (System.getenv('default_https_port') ?: '9443'),
                                'appLocation': 'test-maven-war-1.0-SNAPSHOT.war',
                                'appContext': 'servlet']
     }

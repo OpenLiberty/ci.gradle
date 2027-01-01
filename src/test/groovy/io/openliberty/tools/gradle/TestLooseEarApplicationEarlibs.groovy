@@ -125,8 +125,8 @@ public class TestLooseEarApplicationEarlibs extends AbstractIntegrationTest{
     public void test_start_with_timeout_success() {
         try {
             runTasks(buildDir, 'libertyStart')
-            Assert.assertTrue(getURLResponseCode("http://localhost:9080/SampleWAR") == 200);
-            Assert.assertTrue(getURLResponseCode("http://localhost:9080/SampleWAR2") == 200);
+            Assert.assertTrue(getURLResponseCode("http://localhost:${HTTP_PORT}/SampleWAR") == 200);
+            Assert.assertTrue(getURLResponseCode("http://localhost:${HTTP_PORT}/SampleWAR2") == 200);
         } catch (Exception e) {
             throw new AssertionError ("Fail on task libertyStart.", e)
         }

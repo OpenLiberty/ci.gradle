@@ -126,7 +126,7 @@ public class TestLooseEarApplication extends AbstractIntegrationTest{
     public void test_start_with_timeout_success() {
         try {
             runTasks(buildDir, 'libertyStart')
-            URL url = new URL("http://localhost:9080/ejb-war");
+            URL url = new URL("http://localhost:${HTTP_PORT}/ejb-war");
             HttpURLConnection connection = (HttpURLConnection)url.openConnection();
             connection.setRequestMethod("GET");
             connection.connect();

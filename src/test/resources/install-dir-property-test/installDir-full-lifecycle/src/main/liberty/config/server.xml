@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <server description="new server">
+    <variable name="default.http.port2" defaultValue="9081"/>
+    <variable name="default.https.port2" defaultValue="9444"/>
 
     <!-- Enable features -->
     <featureManager>
@@ -25,8 +27,8 @@
     
     <!-- To access this server from a remote client add a host attribute to the following element, e.g. host="*" -->
     <httpEndpoint id="defaultHttpEndpoint"
-                  httpPort="9081"
-                  httpsPort="9444" />
+                  httpPort="${default.http.port2}"
+                  httpsPort="${default.https.port2}" />
                   
     <!-- Automatically expand WAR files and EAR files -->
     <applicationManager autoExpand="true"/>

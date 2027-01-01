@@ -33,6 +33,12 @@ abstract class AbstractIntegrationTest {
     public static final String TOOLCHAIN_CONFIGURED = 'CWWKM4101I: The :%s task is using the configured toolchain JDK'
     static File integTestDir = new File('build/testBuilds')
 
+    // Ports of this test run. The `test` task in build.gradle sets these environment variables when a
+    // test group gets its own port block (-Dit.http.port etc.); otherwise the old fixed ports are used.
+    public static final String HTTP_PORT = System.getenv('default_http_port') ?: '9080'
+    public static final String HTTPS_PORT = System.getenv('default_https_port') ?: '9443'
+    public static final String DEBUG_PORT = System.getenv('default_debug_port') ?: '7777'
+
     protected static void deleteDir(File dir) {
         if (dir.exists()) {
             if (!dir.deleteDir()) {

@@ -1,0 +1,75 @@
+pipeline {
+
+    agent none
+
+    options {
+        disableConcurrentBuilds(abortPrevious: true)
+    }
+
+    stages {
+
+        stage('Build') {
+
+            steps {
+
+                script {
+
+                    // The cell takes one agent. buildPipeline.groovy runs the test groups of
+                    // jenkins/windows-test-groups.json side by side on it, each with its own port block.
+                    runOnAvailableWindowsAgent(
+                        platform: 'windows',
+                        javaVersion: '25',
+                        runtime: 'ol'
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Runs the build on an online Windows agent that no other ci.gradle or ci.maven build is using. The Windows builds
+// share fixed ports (9080 and others), ~/.gradle and the disk, so two of them on one machine fail and run very slowly.
+// Two locks are taken per agent: ci-gradle-agent-<node> (serialises the ci.gradle cells) and ci-maven-agent-<node>
+// (the lock name ci.maven uses, so that ci.maven skips an agent held here and this build skips an agent held there).
+// If ci.maven renames its lock, only the second protection is lost. The locks are taken per agent, so more agents
+// brought online are used automatically. Waiting happens without holding an executor, and outside the build
+// timeout in buildPipeline.groovy.
+// This block must stay identical in the four jenkins/Jenkinsfile.windows.* files.
+def runOnAvailableWindowsAgent(Map config) {
+    def started = false
+
+    timeout(time: 16, unit: 'HOURS') {
+
+        while (!started) {
+
+            for (agentName in nodesByLabel(label: 'common-components-windows', offline: false)) {
+
+                if (started) {
+                    break
+                }
+
+                def candidate = agentName
+
+                lock(resource: "ci-gradle-agent-${candidate}", skipIfLocked: true) {
+
+                    lock(resource: "ci-maven-agent-${candidate}", skipIfLocked: true) {
+
+                        started = true
+
+                        node(candidate) {
+
+                            checkout scm
+
+                            load('jenkins/buildPipeline.groovy').run(config)
+                        }
+                    }
+                }
+            }
+
+            if (!started) {
+                echo 'All Windows agents are in use by other ci.gradle or ci.maven builds; retrying in 30s'
+                sleep(time: 30, unit: 'SECONDS')
+            }
+        }
+    }
+}

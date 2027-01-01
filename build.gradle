@@ -135,13 +135,44 @@ tasks.register('javadocJar', Jar) {
     from javadoc
 }
 
+// Heap sizes default to the values used by local runs and GitHub Actions. Memory-constrained CI
+// agents (e.g. Jenkins pods with a 4Gi limit) override them with -Ptest.minHeap, -Ptest.maxHeap and
+// -Ptest.testkitJvmArgs so the test JVM, the TestKit daemons and Liberty fit in the container.
+def testMinHeap = project.findProperty('test.minHeap') ?: "1G"
+def testMaxHeap = project.findProperty('test.maxHeap') ?: "3G"
+def testKitJvmArgs = project.findProperty('test.testkitJvmArgs') ?: "-Xms1G -Xmx3G -XX:MaxMetaspaceSize=512m"
+// Optional idle timeout (ms) for the daemons the tests spawn. Gradle keeps an idle daemon for 3 hours by
+// default, so on a memory-limited agent the daemons of finished tests pile up alongside the live ones.
+def testKitDaemonIdleTimeout = project.findProperty('test.testkitDaemonIdleTimeout')
+
 test {
     failOnNoDiscoveredTests = false
-    minHeapSize = "1G"
-    maxHeapSize = "3G"
+    minHeapSize = testMinHeap
+    maxHeapSize = testMaxHeap
 
     systemProperties System.getProperties()
     systemProperty 'runit', 'online'
+
+    // Port block of this test run, for test groups that run side by side on one machine
+    // (jenkins/buildPipeline.groovy passes -Dit.http.port, -Dit.https.port and -Dit.debug.port).
+    // The test JVM gets them as environment variables; the nested test builds and the Liberty servers
+    // inherit them and Liberty reads default_http_port as ${default.http.port}. Without the -D values
+    // nothing is set and the tests use 9080, 9443 and 7777.
+    def itHttpPort = System.getProperty('it.http.port')
+    def itHttpsPort = System.getProperty('it.https.port')
+    def itDebugPort = System.getProperty('it.debug.port')
+    if (itHttpPort) {
+        environment 'default_http_port', itHttpPort
+        // second server of a test (for example installDir-full-lifecycle)
+        environment 'default_http_port2', (itHttpPort.toInteger() + 1).toString()
+    }
+    if (itHttpsPort) {
+        environment 'default_https_port', itHttpsPort
+        environment 'default_https_port2', (itHttpsPort.toInteger() + 1).toString()
+    }
+    if (itDebugPort) {
+        environment 'default_debug_port', itDebugPort
+    }
 
     if (org.gradle.util.GradleVersion.current() >= org.gradle.util.GradleVersion.version('9.0')) {
         exclude '**/TestSpringBootApplication20*'
@@ -186,7 +217,10 @@ test {
             prop.setProperty("runtimeVersion", runtimeVersion)
             prop.setProperty("antVersion", libertyAntVersion)
             prop.setProperty("commonVersion", libertyCommonVersion)
-            prop.setProperty("org.gradle.jvmargs", "-Xms1G -Xmx3G -XX:MaxMetaspaceSize=512m")
+            prop.setProperty("org.gradle.jvmargs", testKitJvmArgs)
+            if (testKitDaemonIdleTimeout) {
+                prop.setProperty("org.gradle.daemon.idletimeout", testKitDaemonIdleTimeout.toString())
+            }
 
             // save properties to project root folder
             prop.store(output, null)

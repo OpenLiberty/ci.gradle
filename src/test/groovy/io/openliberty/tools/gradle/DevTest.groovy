@@ -180,11 +180,9 @@ class DevTest extends BaseDevTest {
         writer.write("\n");
         writer.flush();
 
-        // This test fails often on Linux (and is skipped on Windows). Could it be a timing issue?
-        if (!verifyLogMessage(10000,  "Tests finished.")) {
-            // simply try again and hope for the best
-            assertTrue(verifyLogMessage(10000,  "Tests finished."));
-        }
+        // Dev mode runs a Gradle build of the test project to run the tests. On a slow or loaded
+        // machine (e.g. a CI container) that build alone can take more than 20 seconds.
+        assertTrue(verifyLogMessage(60000,  "Tests finished."));
         tagLog("##manualTestsInvocationTest end");
     }
 

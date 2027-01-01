@@ -1,4 +1,6 @@
 <server description="Sample Liberty server">
+  <variable name="default.http.port" defaultValue="9080"/>
+  <variable name="default.https.port" defaultValue="9443"/>
 
   <featureManager>
     <feature>jaxrs-2.1</feature>
